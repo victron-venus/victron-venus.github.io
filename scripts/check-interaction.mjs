@@ -25,8 +25,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 
 const DEFAULT_URL = "https://victron-venus.github.io/";
 const FOCUSABLE = 'a[href],button,input:not([type="hidden"]),select,textarea,summary,[tabindex]:not([tabindex="-1"])';
@@ -74,10 +73,30 @@ Options:
   --help               show this message
 `;
 
+const VALUE_OPTIONS = {
+  "--url": "url",
+  "--browser": "browser",
+  "--scheme": "scheme",
+  "--viewport": "viewport",
+  "--timeout": "timeout",
+};
+
+function validateOptions(options) {
+  if (!Number.isFinite(options.timeout) || options.timeout <= 0) throw new Error("--timeout must be a positive number");
+  if (!["light", "dark", "both"].includes(options.scheme)) throw new Error("--scheme must be light, dark or both");
+  if (!["desktop", "mobile", "both"].includes(options.viewport)) throw new Error("--viewport must be desktop, mobile or both");
+  try {
+    options.url = new URL(options.url).href;
+  } catch {
+    throw new Error(`Invalid --url: ${options.url}`);
+  }
+}
+
 function parseArgs(argv) {
   const options = { url: DEFAULT_URL, browser: "", scheme: "both", viewport: "both", timeout: 30, verbose: false };
-  for (let index = 0; index < argv.length; index += 1) {
-    const argument = argv[index];
+  const args = [...argv];
+  while (args.length) {
+    const argument = args.shift();
     if (argument === "--help" || argument === "-h") {
       process.stdout.write(HELP);
       process.exit(0);
@@ -88,23 +107,13 @@ function parseArgs(argv) {
     }
     if (!argument.startsWith("--")) throw new Error(`Unexpected argument: ${argument}`);
     const [flag, inline] = argument.split("=", 2);
-    const value = inline ?? argv[++index];
+    const value = inline ?? args.shift();
     if (value === undefined) throw new Error(`Missing value for ${flag}`);
-    if (flag === "--url") options.url = value;
-    else if (flag === "--browser") options.browser = value;
-    else if (flag === "--scheme") options.scheme = value;
-    else if (flag === "--viewport") options.viewport = value;
-    else if (flag === "--timeout") options.timeout = Number(value);
-    else throw new Error(`Unknown option: ${flag}`);
+    const key = VALUE_OPTIONS[flag];
+    if (!key) throw new Error(`Unknown option: ${flag}`);
+    options[key] = key === "timeout" ? Number(value) : value;
   }
-  if (!Number.isFinite(options.timeout) || options.timeout <= 0) throw new Error("--timeout must be a positive number");
-  if (!["light", "dark", "both"].includes(options.scheme)) throw new Error("--scheme must be light, dark or both");
-  if (!["desktop", "mobile", "both"].includes(options.viewport)) throw new Error("--viewport must be desktop, mobile or both");
-  try {
-    options.url = new URL(options.url).href;
-  } catch {
-    throw new Error(`Invalid --url: ${options.url}`);
-  }
+  validateOptions(options);
   return options;
 }
 
@@ -127,8 +136,8 @@ function findBrowser(explicit) {
     "/usr/bin/chromium-browser",
     "/snap/bin/chromium",
     "/opt/google/chrome/chrome",
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
+    String.raw`C:\Program Files (x86)\Google\Chrome\Application\chrome.exe`,
   ];
   const browser = candidates.find((candidate) => existsSync(candidate));
   if (!browser) {
@@ -153,7 +162,8 @@ class Protocol {
     });
     process.stdio[4].on("data", (chunk) => this.receive(chunk));
     process.on("exit", (code) => {
-      const error = new Error(`Browser exited (${code}).${this.stderr ? `\n${this.stderr}` : ""}`);
+      const detail = this.stderr ? `\n${this.stderr}` : "";
+      const error = new Error(`Browser exited (${code}).${detail}`);
       for (const entry of this.pending.values()) entry.reject(error);
       this.pending.clear();
     });
@@ -165,26 +175,35 @@ class Protocol {
     while ((boundary = this.buffer.indexOf(0)) !== -1) {
       const raw = this.buffer.subarray(0, boundary).toString("utf8");
       this.buffer = this.buffer.subarray(boundary + 1);
-      if (!raw.trim()) continue;
-      let message;
-      try {
-        message = JSON.parse(raw);
-      } catch {
-        continue;
-      }
-      if (message.id !== undefined) {
-        const entry = this.pending.get(message.id);
-        if (!entry) continue;
-        this.pending.delete(message.id);
-        if (message.error) entry.reject(new Error(`${message.error.message} (${message.error.code})`));
-        else entry.resolve(message.result ?? {});
-      } else if (message.method) {
-        for (const listener of this.listeners.get(message.method) ?? []) listener(message.params ?? {});
-      }
+      this.handle(raw);
     }
   }
 
-  send(method, params = {}, sessionId) {
+  handle(raw) {
+    if (!raw.trim()) return;
+    let message;
+    try {
+      message = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (message.id !== undefined) this.settle(message);
+    else if (message.method) this.notify(message);
+  }
+
+  settle(message) {
+    const entry = this.pending.get(message.id);
+    if (!entry) return;
+    this.pending.delete(message.id);
+    if (message.error) entry.reject(new Error(`${message.error.message} (${message.error.code})`));
+    else entry.resolve(message.result ?? {});
+  }
+
+  notify(message) {
+    for (const listener of this.listeners.get(message.method) ?? []) listener(message.params ?? {});
+  }
+
+  send(method, params, sessionId) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
@@ -249,7 +268,7 @@ class Page {
     await Promise.race([loaded, sleep(this.timeoutMs)]);
     for (let attempt = 0; attempt < 120; attempt += 1) {
       if ((await this.evaluate("document.readyState")) === "complete") break;
-      await sleep(50);
+      await sleep(50); // NOSONAR - polling must observe the page after each wait
     }
     // app.js runs deferred; one extra frame plus its small post-load work.
     await this.evaluate("new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 350)))");
@@ -278,9 +297,9 @@ class Page {
   }
 }
 
-const INSTALL_HELPERS = `(() => {
+const INSTALL_HELPERS = String.raw`(() => {
   const parse = (value) => {
-    const match = String(value).match(/rgba?\\(([^)]+)\\)/i);
+    const match = String(value).match(/rgba?\(([^)]+)\)/i);
     if (!match) return null;
     const parts = match[1].split(/[ ,/]+/).filter(Boolean).map(Number);
     return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 };
@@ -318,7 +337,7 @@ const INSTALL_HELPERS = `(() => {
   };
   const shadowColor = (value) => {
     if (!value || value === "none") return null;
-    const matches = [...String(value).matchAll(/rgba?\\(([^)]+)\\)/gi)];
+    const matches = [...String(value).matchAll(/rgba?\(([^)]+)\)/gi)];
     if (!matches.length) return null;
     const colors = matches.map((match) => parse(match[0])).filter(Boolean);
     colors.sort((a, b) => b.a - a.a);
@@ -365,7 +384,7 @@ const INSTALL_HELPERS = `(() => {
       tag: element.tagName.toLowerCase(),
       id: element.id || "",
       classes: typeof element.className === "string" ? element.className : "",
-      text: (element.innerText || element.textContent || element.getAttribute("aria-label") || "").trim().replace(/\\s+/g, " ").slice(0, 60),
+      text: (element.innerText || element.textContent || element.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 60),
       focusVisible: element.matches(":focus-visible") || owner.matches(":focus-visible"),
       focusWithin: element.matches(":focus-within"),
       insideSvg: Boolean(element.closest("svg")),
@@ -396,26 +415,21 @@ const INSTALL_HELPERS = `(() => {
 
 function describeTarget(info) {
   const name = info.text ? `"${info.text}"` : info.tag;
-  const classes = info.classes ? `.${info.classes.trim().split(/\s+/).join(".")}` : "";
+  const classes = info.classes ? `.${info.classes.trim().replaceAll(/\s+/g, ".")}` : "";
   return `${info.tag}${classes} ${name}`.trim();
 }
 
 
-function checkFocus(info, label) {
+function svgFocusResult(info, label) {
   const failures = [];
-  if (!info.focusVisible && !(info.svg && info.focusWithin)) {
-    failures.push("focused element does not match :focus-visible");
+  if (!info.svgChanged) failures.push("SVG focus does not change the shape stroke");
+  if (info.svgContrast < MIN_FOCUS_CONTRAST) {
+    failures.push(`SVG focus stroke contrast ${info.svgContrast.toFixed(2)}:1 is below ${MIN_FOCUS_CONTRAST}:1`);
   }
-  if (info.rect.bottom < 0 || info.rect.top > info.viewport.height) {
-    failures.push("focused element did not scroll into the viewport");
-  }
-  if (info.svg && info.focusWithin) {
-    if (!info.svgChanged) failures.push("SVG focus does not change the shape stroke");
-    if (info.svgContrast < MIN_FOCUS_CONTRAST) {
-      failures.push(`SVG focus stroke contrast ${info.svgContrast.toFixed(2)}:1 is below ${MIN_FOCUS_CONTRAST}:1`);
-    }
-    return { failures, detail: `SVG stroke ${info.svgContrast.toFixed(2)}:1`, label };
-  }
+  return { failures, detail: `SVG stroke ${info.svgContrast.toFixed(2)}:1`, label };
+}
+
+function visibleIndicators(info) {
   const outlineVisible =
     info.outlineChanged &&
     info.outlineStyle !== "none" &&
@@ -428,7 +442,21 @@ function checkFocus(info, label) {
   if (outlineVisible) indicators.push(["outline", info.outlineContrast]);
   if (borderVisible) indicators.push(["border", info.borderContrast]);
   if (shadowVisible) indicators.push(["shadow", info.shadowContrast]);
-  const chosen = indicators.sort((first, second) => second[1] - first[1])[0];
+  return indicators;
+}
+
+function checkFocus(info, label) {
+  const failures = [];
+  if (!info.focusVisible && !(info.svg && info.focusWithin)) {
+    failures.push("focused element does not match :focus-visible");
+  }
+  if (info.rect.bottom < 0 || info.rect.top > info.viewport.height) {
+    failures.push("focused element did not scroll into the viewport");
+  }
+  if (info.svg && info.focusWithin) return svgFocusResult(info, label);
+  const indicators = visibleIndicators(info);
+  indicators.sort((first, second) => second[1] - first[1]);
+  const chosen = indicators[0];
   if (!chosen) {
     failures.push("no outline, border or shadow is drawn for focus");
   } else if (chosen[1] < MIN_FOCUS_CONTRAST) {
@@ -437,7 +465,7 @@ function checkFocus(info, label) {
   return { failures, detail: chosen ? `${chosen[0]} ${chosen[1].toFixed(2)}:1` : "no indicator", label };
 }
 
-async function auditFocus(page, label, options) {
+async function installFocusAudit(page) {
   await page.evaluate(`(() => {
     ${INSTALL_HELPERS};
     // Start Tab at the top of the document, not wherever the browser left off,
@@ -474,7 +502,32 @@ async function auditFocus(page, label, options) {
     }));
     return window.__vvFocusables.length;
   })()`);
-  const expected = await page.evaluate("window.__vvFocusables.length");
+  return page.evaluate("window.__vvFocusables.length");
+}
+
+function visitFocusStop(info, visited, options, label) {
+  if (info.index < 0) {
+    // Chrome adds scrollable regions (e.g. wide tables) to the Tab order.
+    // They are not controls, so continue walking instead of ending the audit.
+    if (options.verbose) console.log(`  SKIP non-control Tab stop ${label} · ${describeTarget(info)}`);
+    return { skip: true };
+  }
+  if (visited.has(info.index)) {
+    // An SVG link exposes both its <g> and its <a> as separate Tab stops.
+    // They describe one visual control, so skip the inner duplicate.
+    if (info.insideSvg) {
+      if (options.verbose) console.log(`  SKIP duplicate SVG stop ${label} · ${describeTarget(info)}`);
+      return { skip: true };
+    }
+    if (options.verbose) console.log(`  STOP duplicate ${label} · ${describeTarget(info)} · index ${info.index}`);
+    return { duplicate: info.index };
+  }
+  visited.add(info.index);
+  return {};
+}
+
+async function auditFocus(page, label, options) {
+  const expected = await installFocusAudit(page);
   const visited = new Set();
   const failures = [];
   let duplicate = null;
@@ -482,24 +535,12 @@ async function auditFocus(page, label, options) {
     await page.tab();
     const info = await page.evaluate("window.__vv.describe(document.activeElement)");
     if (!info) break; // The Tab sequence left the document.
-    if (info.index < 0) {
-      // Chrome adds scrollable regions (e.g. wide tables) to the Tab order.
-      // They are not controls, so continue walking instead of ending the audit.
-      if (options.verbose) console.log(`  SKIP non-control Tab stop ${label} · ${describeTarget(info)}`);
-      continue;
-    }
-    if (visited.has(info.index)) {
-      // An SVG link exposes both its <g> and its <a> as separate Tab stops.
-      // They describe one visual control, so skip the inner duplicate.
-      if (info.insideSvg) {
-        if (options.verbose) console.log(`  SKIP duplicate SVG stop ${label} · ${describeTarget(info)}`);
-        continue;
-      }
-      duplicate = info.index;
-      if (options.verbose) console.log(`  STOP duplicate ${label} · ${describeTarget(info)} · index ${info.index}`);
+    const outcome = visitFocusStop(info, visited, options, label);
+    if (outcome.duplicate !== undefined) {
+      duplicate = outcome.duplicate;
       break;
     }
-    visited.add(info.index);
+    if (outcome.skip) continue;
     const result = checkFocus(info, describeTarget(info));
     if (result.failures.length) {
       failures.push({ label: result.label, failures: result.failures, scheme: label });
@@ -581,23 +622,116 @@ async function hoverCheck(page, selector, options) {
   return { pass: `${selector} changes ${changes.join(", ")}` };
 }
 
-async function auditHover(page, label, options) {
-  const failures = [];
-  let checked = 0;
-  let skipped = 0;
-  for (const [name, selector] of HOVER_CONTROLS) {
-    const result = await hoverCheck(page, selector, options);
-    if (result.failure) failures.push({ label: name, failures: [result.failure], scheme: label });
-    if (result.skip) {
-      skipped += 1;
-      if (options.verbose) console.log(`  SKIP hover ${label} · ${name} · ${result.skip}`);
-    }
-    if (result.pass) {
-      checked += 1;
-      if (options.verbose) console.log(`  PASS hover ${label} · ${name}`);
-    }
+async function auditHoverStop(page, label, options, [name, selector], tally) {
+  const result = await hoverCheck(page, selector, options);
+  if (result.failure) tally.failures.push({ label: name, failures: [result.failure], scheme: label });
+  if (result.skip) {
+    tally.skipped += 1;
+    if (options.verbose) console.log(`  SKIP hover ${label} · ${name} · ${result.skip}`);
   }
-  return { checked, skipped, failures };
+  if (result.pass) {
+    tally.checked += 1;
+    if (options.verbose) console.log(`  PASS hover ${label} · ${name}`);
+  }
+}
+
+async function auditHover(page, label, options) {
+  const tally = { checked: 0, skipped: 0, failures: [] };
+  await forEachSequential(HOVER_CONTROLS, (control) => auditHoverStop(page, label, options, control, tally));
+  return tally;
+}
+
+const EMPTY_HOVER = { checked: 0, skipped: 0, failures: [] };
+
+function browserArguments(profile) {
+  return [
+    "--headless",
+    "--remote-debugging-pipe",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-sync",
+    "--disable-extensions",
+    "--disable-gpu",
+    "--mute-audio",
+    "--window-size=1440,900",
+    `--user-data-dir=${profile}`,
+    "about:blank",
+  ];
+}
+
+async function waitForPageTarget(protocol, deadline) {
+  const { targetInfos } = await protocol.send("Target.getTargets", {});
+  const target = targetInfos?.find((info) => info.type === "page");
+  if (target) return target;
+  if (Date.now() >= deadline) throw new Error("Chrome did not expose a page target");
+  await sleep(100);
+  return waitForPageTarget(protocol, deadline);
+}
+
+// The browser is driven one viewport and one colour scheme at a time: the
+// observations are only meaningful once the previous pass has settled.
+async function forEachSequential(items, action) {
+  if (!items.length) return;
+  await action(items[0]);
+  await forEachSequential(items.slice(1), action);
+}
+
+function auditSummary(focus, hover) {
+  const focusCount = `  focus: ${focus.visited}/${focus.expected} controls checked, ${focus.failures.length} failures`;
+  const hoverCount = hover.checked ? `; hover: ${hover.checked} controls checked, ${hover.failures.length} failures` : "";
+  const skipped = hover.skipped ? `, ${hover.skipped} skipped` : "";
+  return focusCount + hoverCount + skipped;
+}
+
+async function auditScheme(page, viewport, scheme, options, failures) {
+  await page.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-color-scheme", value: scheme }],
+  });
+  await page.goto(options.url);
+  await page.evaluate(`(() => { try { localStorage.removeItem("vv-theme"); } catch (error) {} return true; })()`);
+  await page.goto(options.url);
+  const state = await page.evaluate(`({
+    scheme: document.documentElement.dataset.theme,
+    mode: document.documentElement.dataset.themeMode,
+    title: document.title,
+    asset: [...document.querySelectorAll('link[rel="stylesheet"]')].map((link) => link.getAttribute("href")).find((href) => href && href.includes("style.css")) || "",
+  })`);
+  const label = `${scheme}/${viewport.name}`;
+  if (state.scheme !== scheme) {
+    failures.push({ scheme: label, label: "colour scheme", failures: [`expected ${scheme}, page resolved ${state.scheme}`] });
+    return;
+  }
+  if (state.mode !== "system") {
+    failures.push({ scheme: label, label: "colour scheme", failures: [`expected system mode, page reports ${state.mode}`] });
+    return;
+  }
+  // Open both disclosures so their controls are keyboard reachable.
+  await page.evaluate(`(() => {
+    document.querySelectorAll("details.doc-search, details.mobile-nav").forEach((details) => { details.open = true; });
+    return true;
+  })()`);
+  await sleep(250);
+  console.log(`\n${scheme} / ${viewport.name} — ${state.title} · asset ${state.asset.split("?")[1] || "unversioned"}`);
+  const focus = await auditFocus(page, label, options);
+  // Disclosures opened for keyboard reachability would otherwise sit over
+  // the hero and intercept the pointer during the hover pass.
+  await page.evaluate(`(() => { document.querySelectorAll("details[open]").forEach((details) => { details.open = false; }); return true; })()`);
+  await sleep(150);
+  const hover = viewport.name === "desktop" ? await auditHover(page, label, options) : EMPTY_HOVER;
+  console.log(auditSummary(focus, hover));
+  failures.push(...focus.failures, ...hover.failures);
+}
+
+async function auditViewport(page, viewport, schemes, options, failures) {
+  await page.send("Emulation.setDeviceMetricsOverride", {
+    width: viewport.width,
+    height: viewport.height,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await forEachSequential(schemes, (scheme) => auditScheme(page, viewport, scheme, options, failures));
 }
 
 async function main() {
@@ -606,97 +740,24 @@ async function main() {
   const viewports = options.viewport === "both" ? VIEWPORTS : VIEWPORTS.filter((item) => item.name === options.viewport);
   const browser = findBrowser(options.browser);
   const profile = mkdtempSync(join(tmpdir(), "vv-interaction-"));
-  const browserProcess = spawn(
-    browser,
-    [
-      "--headless",
-      "--remote-debugging-pipe",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-networking",
-      "--disable-component-update",
-      "--disable-sync",
-      "--disable-extensions",
-      "--disable-gpu",
-      "--mute-audio",
-      "--window-size=1440,900",
-      `--user-data-dir=${profile}`,
-      "about:blank",
-    ],
-    { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] },
-  );
+  const browserProcess = spawn(browser, browserArguments(profile), { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
   const protocol = new Protocol(browserProcess);
   const failures = [];
   let sessionId = null;
   try {
     const deadline = Date.now() + options.timeout * 1000;
-    let target = null;
-    while (!target && Date.now() < deadline) {
-      const { targetInfos } = await protocol.send("Target.getTargets");
-      target = targetInfos?.find((info) => info.type === "page");
-      if (!target) await sleep(100);
-    }
-    if (!target) throw new Error("Chrome did not expose a page target");
+    const target = await waitForPageTarget(protocol, deadline);
     ({ sessionId } = await protocol.send("Target.attachToTarget", { targetId: target.targetId, flatten: true }));
     const page = new Page(protocol, sessionId, options.timeout * 1000);
     await page.send("Page.enable");
     await page.send("Runtime.enable");
     await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-    const version = await protocol.send("Browser.getVersion");
+    const version = await protocol.send("Browser.getVersion", {});
     console.log(`Browser: ${version.product} (${browser})`);
     console.log(`Target:  ${options.url}`);
-    for (const viewport of viewports) {
-      await page.send("Emulation.setDeviceMetricsOverride", {
-        width: viewport.width,
-        height: viewport.height,
-        deviceScaleFactor: 1,
-        mobile: false,
-      });
-      for (const scheme of schemes) {
-        await page.send("Emulation.setEmulatedMedia", {
-          features: [{ name: "prefers-color-scheme", value: scheme }],
-        });
-        await page.goto(options.url);
-        await page.evaluate(`(() => { try { localStorage.removeItem("vv-theme"); } catch (error) {} return true; })()`);
-        await page.goto(options.url);
-        const state = await page.evaluate(`({
-          scheme: document.documentElement.dataset.theme,
-          mode: document.documentElement.dataset.themeMode,
-          title: document.title,
-          asset: [...document.querySelectorAll('link[rel="stylesheet"]')].map((link) => link.getAttribute("href")).find((href) => href && href.includes("style.css")) || "",
-        })`);
-        const label = `${scheme}/${viewport.name}`;
-        if (state.scheme !== scheme) {
-          failures.push({ scheme: label, label: "colour scheme", failures: [`expected ${scheme}, page resolved ${state.scheme}`] });
-          continue;
-        }
-        if (state.mode !== "system") {
-          failures.push({ scheme: label, label: "colour scheme", failures: [`expected system mode, page reports ${state.mode}`] });
-          continue;
-        }
-        // Open both disclosures so their controls are keyboard reachable.
-        await page.evaluate(`(() => {
-          document.querySelectorAll("details.doc-search, details.mobile-nav").forEach((details) => { details.open = true; });
-          return true;
-        })()`);
-        await sleep(250);
-        console.log(`\n${scheme} / ${viewport.name} — ${state.title} · asset ${state.asset.split("?")[1] || "unversioned"}`);
-        const focus = await auditFocus(page, label, options);
-        // Disclosures opened for keyboard reachability would otherwise sit over
-        // the hero and intercept the pointer during the hover pass.
-        await page.evaluate(`(() => { document.querySelectorAll("details[open]").forEach((details) => { details.open = false; }); return true; })()`);
-        await sleep(150);
-        const hover = viewport.name === "desktop" ? await auditHover(page, label, options) : { checked: 0, skipped: 0, failures: [] };
-        console.log(
-          `  focus: ${focus.visited}/${focus.expected} controls checked, ${focus.failures.length} failures` +
-            `${hover.checked ? `; hover: ${hover.checked} controls checked, ${hover.failures.length} failures` : ""}` +
-            `${hover.skipped ? `, ${hover.skipped} skipped` : ""}`,
-        );
-        failures.push(...focus.failures, ...hover.failures);
-      }
-    }
+    await forEachSequential(viewports, (viewport) => auditViewport(page, viewport, schemes, options, failures));
   } finally {
-    if (sessionId) await Promise.race([protocol.send("Browser.close").catch(() => {}), sleep(1000)]);
+    if (sessionId) await Promise.race([protocol.send("Browser.close", {}).catch(() => {}), sleep(1000)]);
     await sleep(300);
     if (!browserProcess.killed) browserProcess.kill();
     protocol.close();
@@ -714,7 +775,9 @@ async function main() {
   console.log("\nFocus and hover states are visible in every checked scheme and viewport.");
 }
 
-main().catch((error) => {
+try {
+  await main();
+} catch (error) {
   console.error(`Interaction check could not run: ${error.message}`);
   process.exitCode = 2;
-});
+}
