@@ -268,7 +268,7 @@ class Page {
     await Promise.race([loaded, sleep(this.timeoutMs)]);
     for (let attempt = 0; attempt < 120; attempt += 1) {
       if ((await this.evaluate("document.readyState")) === "complete") break;
-      await sleep(50);
+      await sleep(50); // NOSONAR - polling must observe the page after each wait
     }
     // app.js runs deferred; one extra frame plus its small post-load work.
     await this.evaluate("new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 350)))");
@@ -622,23 +622,23 @@ async function hoverCheck(page, selector, options) {
   return { pass: `${selector} changes ${changes.join(", ")}` };
 }
 
-async function auditHover(page, label, options) {
-  const failures = [];
-  let checked = 0;
-  let skipped = 0;
-  for (const [name, selector] of HOVER_CONTROLS) {
-    const result = await hoverCheck(page, selector, options);
-    if (result.failure) failures.push({ label: name, failures: [result.failure], scheme: label });
-    if (result.skip) {
-      skipped += 1;
-      if (options.verbose) console.log(`  SKIP hover ${label} · ${name} · ${result.skip}`);
-    }
-    if (result.pass) {
-      checked += 1;
-      if (options.verbose) console.log(`  PASS hover ${label} · ${name}`);
-    }
+async function auditHoverStop(page, label, options, [name, selector], tally) {
+  const result = await hoverCheck(page, selector, options);
+  if (result.failure) tally.failures.push({ label: name, failures: [result.failure], scheme: label });
+  if (result.skip) {
+    tally.skipped += 1;
+    if (options.verbose) console.log(`  SKIP hover ${label} · ${name} · ${result.skip}`);
   }
-  return { checked, skipped, failures };
+  if (result.pass) {
+    tally.checked += 1;
+    if (options.verbose) console.log(`  PASS hover ${label} · ${name}`);
+  }
+}
+
+async function auditHover(page, label, options) {
+  const tally = { checked: 0, skipped: 0, failures: [] };
+  await forEachSequential(HOVER_CONTROLS, (control) => auditHoverStop(page, label, options, control, tally));
+  return tally;
 }
 
 const EMPTY_HOVER = { checked: 0, skipped: 0, failures: [] };
