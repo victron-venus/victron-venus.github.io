@@ -81,15 +81,6 @@ const VALUE_OPTIONS = {
   "--timeout": "timeout",
 };
 
-function readOption(argument, argv, index) {
-  const [flag, inline] = argument.split("=", 2);
-  const value = inline ?? argv[index + 1];
-  if (value === undefined) throw new Error(`Missing value for ${flag}`);
-  const key = VALUE_OPTIONS[flag];
-  if (!key) throw new Error(`Unknown option: ${flag}`);
-  return { key, value, next: inline === undefined ? index + 1 : index };
-}
-
 function validateOptions(options) {
   if (!Number.isFinite(options.timeout) || options.timeout <= 0) throw new Error("--timeout must be a positive number");
   if (!["light", "dark", "both"].includes(options.scheme)) throw new Error("--scheme must be light, dark or both");
@@ -103,8 +94,9 @@ function validateOptions(options) {
 
 function parseArgs(argv) {
   const options = { url: DEFAULT_URL, browser: "", scheme: "both", viewport: "both", timeout: 30, verbose: false };
-  for (let index = 0; index < argv.length; index += 1) {
-    const argument = argv[index];
+  const args = [...argv];
+  while (args.length) {
+    const argument = args.shift();
     if (argument === "--help" || argument === "-h") {
       process.stdout.write(HELP);
       process.exit(0);
@@ -114,9 +106,12 @@ function parseArgs(argv) {
       continue;
     }
     if (!argument.startsWith("--")) throw new Error(`Unexpected argument: ${argument}`);
-    const { key, value, next } = readOption(argument, argv, index);
+    const [flag, inline] = argument.split("=", 2);
+    const value = inline ?? args.shift();
+    if (value === undefined) throw new Error(`Missing value for ${flag}`);
+    const key = VALUE_OPTIONS[flag];
+    if (!key) throw new Error(`Unknown option: ${flag}`);
     options[key] = key === "timeout" ? Number(value) : value;
-    index = next;
   }
   validateOptions(options);
   return options;
@@ -667,14 +662,20 @@ function browserArguments(profile) {
 }
 
 async function waitForPageTarget(protocol, deadline) {
-  let target = null;
-  while (!target && Date.now() < deadline) {
-    const { targetInfos } = await protocol.send("Target.getTargets", {});
-    target = targetInfos?.find((info) => info.type === "page");
-    if (!target) await sleep(100);
-  }
-  if (!target) throw new Error("Chrome did not expose a page target");
-  return target;
+  const { targetInfos } = await protocol.send("Target.getTargets", {});
+  const target = targetInfos?.find((info) => info.type === "page");
+  if (target) return target;
+  if (Date.now() >= deadline) throw new Error("Chrome did not expose a page target");
+  await sleep(100);
+  return waitForPageTarget(protocol, deadline);
+}
+
+// The browser is driven one viewport and one colour scheme at a time: the
+// observations are only meaningful once the previous pass has settled.
+async function forEachSequential(items, action) {
+  if (!items.length) return;
+  await action(items[0]);
+  await forEachSequential(items.slice(1), action);
 }
 
 function auditSummary(focus, hover) {
@@ -723,6 +724,16 @@ async function auditScheme(page, viewport, scheme, options, failures) {
   failures.push(...focus.failures, ...hover.failures);
 }
 
+async function auditViewport(page, viewport, schemes, options, failures) {
+  await page.send("Emulation.setDeviceMetricsOverride", {
+    width: viewport.width,
+    height: viewport.height,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await forEachSequential(schemes, (scheme) => auditScheme(page, viewport, scheme, options, failures));
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   const schemes = options.scheme === "both" ? SCHEMES : [options.scheme];
@@ -744,17 +755,7 @@ async function main() {
     const version = await protocol.send("Browser.getVersion", {});
     console.log(`Browser: ${version.product} (${browser})`);
     console.log(`Target:  ${options.url}`);
-    for (const viewport of viewports) {
-      await page.send("Emulation.setDeviceMetricsOverride", {
-        width: viewport.width,
-        height: viewport.height,
-        deviceScaleFactor: 1,
-        mobile: false,
-      });
-      for (const scheme of schemes) {
-        await auditScheme(page, viewport, scheme, options, failures);
-      }
-    }
+    await forEachSequential(viewports, (viewport) => auditViewport(page, viewport, schemes, options, failures));
   } finally {
     if (sessionId) await Promise.race([protocol.send("Browser.close", {}).catch(() => {}), sleep(1000)]);
     await sleep(300);
