@@ -24,9 +24,10 @@ INDEX = ROOT / 'index.html'
 CATALOG = ROOT / 'assets/catalog.json'
 
 # Each catalog group is introduced by an `<h2 id="catalog-<group>">` heading and
-# runs until the next `<h2`. The article cards live in the markup between them.
+# runs until the next `<h2` or `</main>`. The article cards live in the markup
+# between them; the guarded dot keeps a terminator out of the captured body.
 SECTION = re.compile(
-    r'<h2 id="catalog-(?P<group>[a-z-]+)"[^>]*>.*?</h2>(?P<body>.*?)(?=<h2 |</main>)',
+    r'<h2 id="catalog-(?P<group>[a-z-]+)"[^>]*>.*?</h2>(?P<body>(?:(?!<h2 |</main>).)*)',
     re.S,
 )
 CARD = re.compile(r'<article class="proj"(?P<attrs>[^>]*)>(?P<body>.*?)</article>', re.S)

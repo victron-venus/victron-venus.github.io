@@ -62,7 +62,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_every_entry_has_a_repository_and_summary(self):
         for entry in self.catalog['projects']:
-            self.assertTrue(str(entry['repo']).count('/') == 1, entry['name'])
+            self.assertEqual(str(entry['repo']).count('/'), 1, entry['name'])
             self.assertTrue(entry['summary'], entry['name'])
             self.assertTrue(str(entry['url']).startswith('https://github.com/'), entry['name'])
 

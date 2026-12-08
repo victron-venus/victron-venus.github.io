@@ -187,6 +187,33 @@ def uncovered_foregrounds(text: str, checked: set[str], exempt: dict[str, str]) 
     return sorted(found - checked - set(exempt))
 
 
+def pair_values(
+    foreground: str,
+    background: str,
+    purpose: str,
+    tokens: dict[str, tuple[str, str]],
+    minimum: float,
+) -> tuple[list[float], list[str]]:
+    """Resolve one token pair in both schemes and report unreadable values."""
+    values, failures = [], []
+    for index, scheme in enumerate(("light", "dark")):
+        try:
+            ratio = contrast_ratio(
+                parse_colour(tokens[foreground][index]),
+                parse_colour(tokens[background][index]),
+            )
+        except ContrastError as error:
+            failures.append(f"{scheme}: {foreground} on {background}: {error}")
+            continue
+        values.append(ratio)
+        if ratio < minimum:
+            failures.append(
+                f"{scheme}: {foreground} on {background} ({purpose}) is "
+                f"{ratio:.2f}:1, below AA {minimum}:1"
+            )
+    return values, failures
+
+
 def check(
     tokens: dict[str, tuple[str, str]],
     pairs: list[tuple[str, str, str]] = TEXT_PAIRS,
@@ -203,22 +230,8 @@ def check(
     for foreground, background, purpose in pairs:
         if foreground not in tokens or background not in tokens:
             continue
-        values = []
-        for index, scheme in enumerate(("light", "dark")):
-            try:
-                ratio = contrast_ratio(
-                    parse_colour(tokens[foreground][index]),
-                    parse_colour(tokens[background][index]),
-                )
-            except ContrastError as error:
-                failures.append(f"{scheme}: {foreground} on {background}: {error}")
-                continue
-            values.append(ratio)
-            if ratio < minimum:
-                failures.append(
-                    f"{scheme}: {foreground} on {background} ({purpose}) is "
-                    f"{ratio:.2f}:1, below AA {minimum}:1"
-                )
+        values, pair_failures = pair_values(foreground, background, purpose, tokens, minimum)
+        failures.extend(pair_failures)
         if len(values) == 2:
             rows.append(
                 f"{foreground:>12} on {background:<10} light {values[0]:5.2f}  dark {values[1]:5.2f}  {purpose}"
