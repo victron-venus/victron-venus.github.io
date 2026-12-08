@@ -62,6 +62,7 @@
           ? `${matches.length} matching sections`
           : "No matching guide. Try a shorter topic or browse all guides.";
       } catch (error) {
+        // Fetch or parse failure: keep search usable with a visible fallback.
         if (revision !== searchRevision) return;
         status.textContent = "Search is unavailable. You can still browse all guides below.";
       }
@@ -119,6 +120,7 @@
             await navigator.clipboard.writeText(code.textContent);
             button.textContent = "Copied";
           } catch (error) {
+            // Clipboard permission can be denied; prompt for a manual copy.
             button.textContent = "Select text to copy";
           }
           window.setTimeout(() => { button.textContent = "Copy"; }, 2500);
@@ -131,5 +133,8 @@
   initSearch();
 
   if (window.VV) window.VV.register(initDocs);
-  else (window.VVPageInits = window.VVPageInits || []).push(initDocs);
+  else {
+    window.VVPageInits = window.VVPageInits || [];
+    window.VVPageInits.push(initDocs);
+  }
 })();

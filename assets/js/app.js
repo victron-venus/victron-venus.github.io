@@ -22,6 +22,15 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
+  function rafThrottle(update) {
+    let ticking = false;
+    return () => {
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(update);
+    };
+  }
+
   /* ---------- Chrome: progress, status, header ---------- */
 
   function ensureChrome() {
@@ -71,17 +80,10 @@
   function initHeader() {
     const header = $(".nav");
     if (!header) return;
-    let ticking = false;
     const update = () => {
-      ticking = false;
       header.classList.toggle("is-scrolled", window.scrollY > 14);
     };
-    const onScroll = () => {
-      if (ticking) return;
-      ticking = true;
-      window.requestAnimationFrame(update);
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("scroll", rafThrottle(update), { passive: true });
     update();
   }
 
@@ -109,10 +111,8 @@
 
   function initScrollSpy() {
     const header = $(".nav");
-    let ticking = false;
 
     const update = () => {
-      ticking = false;
       const offset = (header ? header.getBoundingClientRect().bottom : 0) + 44;
       const seen = new Set();
       for (const link of $$(".nav-links a, .mobile-links a")) {
@@ -130,11 +130,7 @@
       setNavCurrent("");
     };
 
-    const onScroll = () => {
-      if (ticking) return;
-      ticking = true;
-      window.requestAnimationFrame(update);
-    };
+    const onScroll = rafThrottle(update);
 
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll, { passive: true });
@@ -299,7 +295,7 @@
     state.livePromise = Promise.all(
       endpoints.map((url) => fetchJson(url).catch(() => []))
     ).then((lists) => {
-      const repos = lists.flat().filter((repo) => repo && repo.full_name);
+      const repos = lists.flat().filter((repo) => repo?.full_name);
       if (!repos.length) throw new Error("GitHub metadata unavailable");
       writeCache(repos);
       return { repos, cached: false };
@@ -607,6 +603,7 @@
       document.documentElement.classList.remove("is-routing");
       window.setTimeout(() => progress(0), 320);
     } catch (error) {
+      // Client-side routing failed; load the destination as a normal page.
       location.assign(url.href);
     } finally {
       state.navigating = false;
