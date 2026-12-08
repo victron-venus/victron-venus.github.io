@@ -61,7 +61,7 @@
       <a href="#ci">CI</a>
       <a href="#contributing">Contributing</a>
       <a class="nav-gh" href="https://github.com/victron-venus">GitHub&nbsp;↗</a>
-    </nav></details><details class="doc-search"><summary aria-label="Search documentation">Search ↗</summary><div class="search-panel"><label for="docs-query">Search the documentation</label><input id="docs-query" type="search" placeholder="Try MQTT, battery or install" autocomplete="off"><p class="search-status" role="status">Enter a topic to find a guide.</p><ul class="search-results"></ul><a href="#docs">Browse all guides →</a></div></details>
+    </nav></details><details class="doc-search"><summary aria-label="Search documentation">Search ↗</summary><div class="search-panel"><label for="docs-query">Search the documentation</label><input id="docs-query" type="search" placeholder="Try MQTT, battery or install" autocomplete="off"><output class="search-status">Enter a topic to find a guide.</output><ul class="search-results"></ul><a href="#docs">Browse all guides →</a></div></details>
     <button class="theme-toggle" type="button" aria-label="Colour scheme: follows the system. Switch to light">
       <svg class="theme-icon theme-icon-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M9 20.5h6M12 16.5v4"/></svg>
       <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.3"/><path d="M12 2.4v2.3M12 19.3v2.3M2.4 12h2.3M19.3 12h2.3M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6"/></svg>
@@ -88,7 +88,7 @@
   </div>
 
   <figure class="hero-art">
-    <div class="constellation" role="group" aria-label="Illustrative system topology: solar, battery and grid measurements feed a Venus OS controller; monitoring and control stay separate.">
+    <section class="constellation" aria-label="Illustrative system topology: solar, battery and grid measurements feed a Venus OS controller; monitoring and control stay separate.">
       <div class="constellation-glow" aria-hidden="true"></div>
       <svg class="constellation-lines" viewBox="0 0 600 620" aria-hidden="true" focusable="false">
         <path d="M112 92 C158 122 184 160 214 205"/>
@@ -149,7 +149,7 @@
         <small>Validate, then enable</small>
         <span class="node-live"><i></i>grid-zero ESS</span>
       </a>
-    </div>
+    </section>
     <figcaption>Illustrative topology — not live telemetry.</figcaption>
   </figure>
 </div>
@@ -626,7 +626,7 @@
   <div class="container guide-layout">
     <aside class="guide-aside" aria-label="Install guide">
       <p class="wn-label">On this page</p>
-      <nav class="guide-toc">
+      <nav class="guide-toc" aria-label="Install guide sections">
         <a href="#install-section-1">Check the device first</a>
         <a href="#install-section-2">Native service installation</a>
         <a href="#install-inverter-climate">Inverter Climate thermostat controls</a>
@@ -682,7 +682,7 @@ tail -n 80 /var/log/vrmlogger/current</code></pre>
   <div class="container guide-layout">
     <aside class="guide-aside" aria-label="Architecture">
       <p class="wn-label">On this page</p>
-      <nav class="guide-toc">
+      <nav class="guide-toc" aria-label="Architecture sections">
         <a href="#architecture-section-1">The five layers</a>
         <a href="#architecture-inverter-climate">Thermostat integration</a>
         <a href="#architecture-section-3">Why two buses instead of one</a>
@@ -773,7 +773,7 @@ acknowledgements at each boundary.</p>
   <div class="container guide-layout">
     <aside class="guide-aside" aria-label="Venus OS integration">
       <p class="wn-label">On this page</p>
-      <nav class="guide-toc">
+      <nav class="guide-toc" aria-label="Venus OS integration sections">
         <a href="#integration-section-1">D-Bus service naming</a>
         <a href="#integration-section-2">Paths every service should publish</a>
         <a href="#integration-section-3">Native thermostat controls</a>
@@ -850,7 +850,7 @@ type means the GX ignores your service no matter how correct the paths are.</p>
   <div class="container guide-layout">
     <aside class="guide-aside" aria-label="CI standards">
       <p class="wn-label">On this page</p>
-      <nav class="guide-toc">
+      <nav class="guide-toc" aria-label="CI standards sections">
         <a href="#ci-section-1">Reusable workflows and tools</a>
         <a href="#ci-section-2">Non-negotiable rules</a>
         <a href="#ci-section-3">Releases</a>
@@ -938,7 +938,7 @@ rather than manually changing a version and pushing a tag.</p>
   <div class="container guide-layout">
     <aside class="guide-aside" aria-label="Contributing">
       <p class="wn-label">On this page</p>
-      <nav class="guide-toc">
+      <nav class="guide-toc" aria-label="Contributing sections">
         <a href="#contributing-section-1">The flow</a>
         <a href="#contributing-section-2">Local checks before pushing</a>
         <a href="#contributing-gates">Approval gates for control code</a>
