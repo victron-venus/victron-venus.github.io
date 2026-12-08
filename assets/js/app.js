@@ -602,8 +602,7 @@
       state.routing = false;
       document.documentElement.classList.remove("is-routing");
       window.setTimeout(() => progress(0), 320);
-    } catch (error) {
-      // Client-side routing failed; load the destination as a normal page.
+    } catch {
       location.assign(url.href);
     } finally {
       state.navigating = false;
