@@ -526,6 +526,15 @@ function visitFocusStop(info, visited, options, label) {
   return {};
 }
 
+function recordFocusResult(result, label, options, failures) {
+  if (result.failures.length) {
+    failures.push({ label: result.label, failures: result.failures, scheme: label });
+    if (options.verbose) console.log(`  FAIL focus ${label} · ${result.label} · ${result.failures.join("; ")}`);
+    return;
+  }
+  if (options.verbose) console.log(`  PASS focus ${label} · ${result.label} · ${result.detail}`);
+}
+
 async function auditFocus(page, label, options) {
   const expected = await installFocusAudit(page);
   const visited = new Set();
@@ -541,13 +550,7 @@ async function auditFocus(page, label, options) {
       break;
     }
     if (outcome.skip) continue;
-    const result = checkFocus(info, describeTarget(info));
-    if (result.failures.length) {
-      failures.push({ label: result.label, failures: result.failures, scheme: label });
-      if (options.verbose) console.log(`  FAIL focus ${label} · ${result.label} · ${result.failures.join("; ")}`);
-    } else if (options.verbose) {
-      console.log(`  PASS focus ${label} · ${result.label} · ${result.detail}`);
-    }
+    recordFocusResult(checkFocus(info, describeTarget(info)), label, options, failures);
   }
   await page.evaluate(`document.getElementById("vv-focus-instant")?.remove()`);
   const unreached = expected - visited.size;
