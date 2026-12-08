@@ -61,7 +61,7 @@
         status.textContent = matches.length
           ? `${matches.length} matching sections`
           : "No matching guide. Try a shorter topic or browse all guides.";
-      } catch (error) {
+      } catch {
         if (revision !== searchRevision) return;
         status.textContent = "Search is unavailable. You can still browse all guides below.";
       }
@@ -118,7 +118,7 @@
           try {
             await navigator.clipboard.writeText(code.textContent);
             button.textContent = "Copied";
-          } catch (error) {
+          } catch {
             button.textContent = "Select text to copy";
           }
           window.setTimeout(() => { button.textContent = "Copy"; }, 2500);
@@ -131,5 +131,8 @@
   initSearch();
 
   if (window.VV) window.VV.register(initDocs);
-  else (window.VVPageInits = window.VVPageInits || []).push(initDocs);
+  else {
+    window.VVPageInits = window.VVPageInits || [];
+    window.VVPageInits.push(initDocs);
+  }
 })();
