@@ -26,6 +26,9 @@
   --glass-shadow: 0 18px 50px light-dark(rgba(45, 50, 38, .12), rgba(0, 0, 0, .38)), inset 0 1px 0 light-dark(rgba(255, 255, 255, .7), rgba(255, 255, 255, .06));
   --card-shadow: 0 16px 40px light-dark(rgba(45, 50, 38, .08), rgba(0, 0, 0, .28));
   --card-shadow-hi: 0 26px 60px light-dark(rgba(45, 50, 38, .14), rgba(0, 0, 0, .45));
+  background:
+    radial-gradient(ellipse 50% 30% at 12% 0%, light-dark(rgba(96, 128, 65, .07), rgba(163, 215, 206, .05)), transparent 65%),
+    var(--bg);
 }
 
 ::selection { background: var(--amber); color: var(--bg); }
@@ -39,12 +42,6 @@ body { overflow-x: clip; }
     radial-gradient(ellipse 68% 46% at 8% -4%, light-dark(rgba(64, 99, 36, .1), rgba(213, 236, 164, .12)), transparent 62%),
     radial-gradient(ellipse 46% 38% at 96% 12%, light-dark(rgba(23, 97, 86, .06), rgba(163, 215, 206, .09)), transparent 64%),
     radial-gradient(ellipse 60% 44% at 48% 104%, light-dark(rgba(64, 99, 36, .05), rgba(213, 236, 164, .06)), transparent 70%),
-    var(--bg);
-}
-
-.docs-page {
-  background:
-    radial-gradient(ellipse 50% 30% at 12% 0%, light-dark(rgba(96, 128, 65, .07), rgba(163, 215, 206, .05)), transparent 65%),
     var(--bg);
 }
 
@@ -1083,6 +1080,7 @@ html.is-routing .wcard { pointer-events: none; }
   [data-reveal] { opacity: 1; translate: none; transition: none; }
   .node { translate: none; }
   .proj, .wcard { transform: none; }
+  .filter-btn { transition: none; }
   ::view-transition-old(root),
   ::view-transition-new(root) { animation: none; }
 }

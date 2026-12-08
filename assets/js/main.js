@@ -7,10 +7,6 @@
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   const isLocalPreview = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 
-  function visibleCount(scope) {
-    return scope.querySelectorAll(".proj:not(.hidden)").length;
-  }
-
   function initCatalog(scope) {
     const filterBar = scope.querySelector(".filters");
     if (!filterBar || filterBar.dataset.bound) return;
@@ -286,5 +282,8 @@
   }
 
   if (window.VV) window.VV.register(initPage);
-  else (window.VVPageInits = window.VVPageInits || []).push(initPage);
+  else {
+    window.VVPageInits = window.VVPageInits || [];
+    window.VVPageInits.push(initPage);
+  }
 })();
