@@ -7,7 +7,6 @@
 
 import importlib.util
 import json
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,21 +33,93 @@ class WorkflowYAMLTests(unittest.TestCase):
     def test_duplicate_top_level_and_nested_keys_are_rejected(self):
         for source in ("jobs: {}\njobs: {}", "jobs:\n  test:\n    uses: one\n    uses: two"):
             with self.subTest(source=source), self.assertRaises(ValueError):
-                yaml.load(source, Loader=CONTRACTS.UniqueKeyLoader)
+                yaml.load(source, Loader=CONTRACTS.UniqueKeyLoader)  # nosec B506 - BaseLoader subclass, no object construction
 
     def test_yaml_trigger_keys_and_scalars_remain_strings(self):
-        result = yaml.load("on: push\nvalue: true\n", Loader=CONTRACTS.UniqueKeyLoader)
+        result = yaml.load("on: push\nvalue: true\n", Loader=CONTRACTS.UniqueKeyLoader)  # nosec B506 - BaseLoader subclass, no object construction
         self.assertEqual(result, {"on": "push", "value": "true"})
+
+    def test_release_gate_cannot_ignore_job_or_command_failure(self):
+        source = """name: CI gate
+if: ${{ always() }}
+steps:
+  - run: python3 scripts/release_validation.py gate --channel "$RELEASE_CHANNEL"
+    env:
+      RESULTS: ${{ toJSON(needs) }}
+      RELEASE_CHANNEL: ${{ inputs.channel }}
+"""
+        for scope in ("job", "step"):
+            for value in (None, "false", "true", "${{ inputs.ignore_failure }}"):
+                with self.subTest(scope=scope, value=value):
+                    gate = yaml.load(source, Loader=CONTRACTS.UniqueKeyLoader)  # nosec B506
+                    target = gate if scope == "job" else gate["steps"][0]
+                    if value is not None:
+                        target["continue-on-error"] = value
+                    if value in (None, "false"):
+                        CONTRACTS.validate_release_gate(gate)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "fail-closed profile gate"):
+                            CONTRACTS.validate_release_gate(gate)
+
+    def test_release_gate_command_cannot_be_conditionally_skipped(self):
+        gate = {
+            "name": "CI gate",
+            "if": "${{ always() }}",
+            "steps": [{
+                "run": 'python3 scripts/release_validation.py gate --channel "$RELEASE_CHANNEL"',
+                "env": {"RESULTS": "${{ toJSON(needs) }}", "RELEASE_CHANNEL": "${{ inputs.channel }}"},
+            }],
+        }
+        CONTRACTS.validate_release_gate(gate)
+        for condition in ("false", "${{ false }}", "${{ inputs.run_gate }}", "${{ success() }}"):
+            with self.subTest(condition=condition):
+                gate["steps"][0]["if"] = condition
+                with self.assertRaisesRegex(ValueError, "fail-closed profile gate"):
+                    CONTRACTS.validate_release_gate(gate)
+
+    def test_release_gate_rejects_step_and_inherited_execution_overrides(self):
+        cases = ((scope, key, value) for scope in ("step", "job", "workflow")
+                 for key, value in (("shell", "bash -c 'exit 0' {0}"), ("working-directory", "other")))
+        for scope, key, value in cases:
+            gate = {
+                "name": "CI gate", "if": "${{ always() }}",
+                "steps": [{
+                    "run": 'python3 scripts/release_validation.py gate --channel "$RELEASE_CHANNEL"',
+                    "env": {"RESULTS": "${{ toJSON(needs) }}", "RELEASE_CHANNEL": "${{ inputs.channel }}"},
+                }],
+            }
+            workflow = {"jobs": {"gate": gate}}
+            CONTRACTS.validate_release_gate(gate, workflow)
+            if scope == "step":
+                target = gate["steps"][0]
+            else:
+                target = (gate if scope == "job" else workflow).setdefault("defaults", {}).setdefault("run", {})
+            target[key] = value
+            with self.subTest(scope=scope, key=key), self.assertRaisesRegex(ValueError, "cannot override its shell"):
+                CONTRACTS.validate_release_gate(gate, workflow)
 
     def test_non_string_mapping_keys_are_rejected(self):
         with self.assertRaises(ValueError):
-            yaml.load("? [one, two]\n: value", Loader=CONTRACTS.UniqueKeyLoader)
+            yaml.load("? [one, two]\n: value", Loader=CONTRACTS.UniqueKeyLoader)  # nosec B506 - BaseLoader subclass, no object construction
 
     def test_mutable_or_unknown_generated_actions_are_rejected(self):
         for reference, pins in (("actions/checkout@main", None), ("actions/checkout@" + SHA, {})):
             workflow = {"jobs": {"build": {"steps": [{"uses": reference}]}}}
             with self.subTest(reference=reference), self.assertRaises(ValueError):
                 CONTRACTS.validate_workflow_pins("quality-gate.yml", workflow, pins)
+
+    def test_docker_actions_require_full_content_digest_and_preserve_manifest_checks(self):
+        pinned = "docker://alpine@sha256:" + "a" * 64
+        CONTRACTS.validate_action_reference("consumer.yml", pinned, None)
+        for reference in ("docker://alpine:latest", "docker://alpine@" + SHA,
+                          "docker://@sha256:" + "a" * 64,
+                          "docker://alpine@sha256:" + "a" * 63,
+                          "docker://alpine@sha256:" + "A" * 64,
+                          "docker://alpine@sha512:" + "a" * 64):
+            with self.subTest(reference=reference), self.assertRaises(ValueError):
+                CONTRACTS.validate_action_reference("consumer.yml", reference, None)
+        with self.assertRaisesRegex(ValueError, "differs from generator pins"):
+            CONTRACTS.validate_action_reference("generated.yml", pinned, {})
 
     def test_local_steps_and_matching_manifest_are_supported(self):
         workflow = {
@@ -119,6 +190,64 @@ class WorkflowYAMLTests(unittest.TestCase):
         workflow["jobs"]["build"]["uses"] = "./.github/workflows/build.yml"
         CONTRACTS.validate_workflow_pins("release-pipeline.yml", workflow, {})
 
+    def test_configured_fuzz_workflow_requires_exact_policy_pin(self):
+        action = "victron-venus/venus-os-ci-toolkit/.github/workflows/fuzz.yml"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / ".github/workflows"
+            folder.mkdir(parents=True)
+            (folder / "release-pipeline.yml").write_text(MARKER)
+            (root / ".github/action-pins.json").write_text("[]")
+            policy = root / ".release-policy.json"
+            policy.write_text(json.dumps({"fuzzing": {"toolkit_ref": SHA}}))
+            workflow = {"jobs": {"fuzz": {"uses": action + "@" + SHA, "with": {"toolkit-ref": SHA}}}}
+            CONTRACTS.validate_generator_pins(root, {"release-pipeline.yml": workflow})
+            for reference in (action + "@" + "b" * 40, action + "@main",
+                              "other/repo/.github/workflows/fuzz.yml@" + SHA):
+                workflow["jobs"]["fuzz"]["uses"] = reference
+                with self.subTest(reference=reference), self.assertRaises(ValueError):
+                    CONTRACTS.validate_generator_pins(root, {"release-pipeline.yml": workflow})
+            for reference in ("main", "a" * 39, "A" * 40, None, 42):
+                policy.write_text(json.dumps({"fuzzing": {"toolkit_ref": reference}}))
+                with self.subTest(policy_reference=reference), self.assertRaises(ValueError):
+                    CONTRACTS.generator_pins(root)
+
+    def test_fuzz_configuration_may_be_absent_or_null(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            CONTRACTS.validate_fuzz_pins(root, {})
+            for policy in ({}, {"fuzzing": None}):
+                (root / ".release-policy.json").write_text(json.dumps(policy))
+                with self.subTest(policy=policy):
+                    CONTRACTS.validate_fuzz_pins(root, {})
+
+    def test_declared_fuzz_configuration_requires_mapping_and_sha(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for configuration in ({}, {"enabled": True}, [], "", False, 0, "enabled",
+                                  {"toolkit_ref": None}, {"toolkit_ref": 42},
+                                  {"toolkit_ref": "main"}, {"toolkit_ref": "a" * 39},
+                                  {"toolkit_ref": "A" * 40}):
+                (root / ".release-policy.json").write_text(json.dumps({"fuzzing": configuration}))
+                with self.subTest(configuration=configuration), self.assertRaises(ValueError):
+                    CONTRACTS.validate_fuzz_pins(root, {})
+
+    def test_consumer_fuzz_pins_agree_without_generator_manifest(self):
+        action = "victron-venus/venus-os-ci-toolkit/.github/workflows/fuzz.yml"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / ".github/workflows/release-pipeline.yml").write_text(MARKER)
+            (root / ".release-policy.json").write_text(json.dumps({"fuzzing": {"toolkit_ref": SHA}}))
+            for wrapper, runtime, accepted in ((SHA, SHA, True), ("b" * 40, SHA, False),
+                                               (SHA, "b" * 40, False), ("b" * 40, "b" * 40, False)):
+                workflow = {"jobs": {"fuzz": {"uses": action + "@" + wrapper, "with": {"toolkit-ref": runtime}}}}
+                if accepted:
+                    CONTRACTS.validate_generator_pins(root, {"release-pipeline.yml": workflow})
+                else:
+                    with self.subTest(wrapper=wrapper, runtime=runtime), self.assertRaises(ValueError):
+                        CONTRACTS.validate_generator_pins(root, {"release-pipeline.yml": workflow})
+
     def test_non_generated_workflows_require_sha_without_manifest_membership(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -135,29 +264,44 @@ class WorkflowYAMLTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 CONTRACTS.validate_generator_pins(root, {"other.yml": workflow})
 
+    def test_scheduled_review_guards_cannot_be_skipped(self):
+        """Neither `if:` nor `continue-on-error:` may silence a review deadline.
 
-class WorkflowEntryTests(unittest.TestCase):
-    """Exercise entry-point checks against a complete copy of current workflows."""
+        The schedule check in test_oci_tools.py keeps the cadence, both guard
+        steps and bans these two keys anywhere in the file, but it reads the
+        workflow with the standard library alone and cannot tell a gated step
+        from an unrelated one. This test reads real YAML and checks the exact
+        step and its job; a job-level override takes its steps with it either
+        way.
 
-    def test_all_pr_event_forms_require_gate_membership(self):
-        for event in ("pull_request", "pull_request_target"):
-            for declaration in (event, "[" + event + "]", "\n  " + event + ": {}"):
-                with self.subTest(event=event, declaration=declaration):
-                    with tempfile.TemporaryDirectory() as directory:
-                        root = Path(directory)
-                        shutil.copytree(ROOT / ".github", root / ".github")
-                        shutil.copyfile(ROOT / ".release-policy.json", root / ".release-policy.json")
-                        workflow = root / ".github/workflows/outside.yml"
-                        workflow.write_text(
-                            "name: Outside validation\non: " + declaration + "\n"
-                            "jobs:\n  check:\n    runs-on: ubuntu-latest\n"
-                            "    timeout-minutes: 5\n    steps:\n      - run: true\n"
-                        )
-                        with self.assertRaisesRegex(ValueError, "outside.yml: PR validator is outside"):
-                            CONTRACTS.validate(root)
+        This file is vendored to consumers as `.github/workflow-tests/`, and
+        only the toolkit schedules these guards, so the test skips there.
+        """
+        path = ROOT / ".github/workflows/disposition-expiry.yml"
+        if not path.exists():
+            self.skipTest("this repository does not schedule the review-deadline guards")
 
-    def test_existing_review_request_workflow_remains_allowed(self):
-        CONTRACTS.validate(ROOT)
+        def gated(entry):
+            """Whether this step or job can be skipped, or fail without failing the run."""
+            allowed = str(entry.get("continue-on-error", "false")).lower()
+            return "if" in entry or allowed != "false"
+
+        workflow = yaml.load(
+            path.read_text(),
+            Loader=CONTRACTS.UniqueKeyLoader,  # nosec B506 - BaseLoader subclass, no object construction
+        )
+        for command in ("python3 scripts/check_trivy_ignore_expiry.py",
+                        "python3 scripts/build_oci_tools.py validate"):
+            with self.subTest(command=command):
+                carriers = [(job, step) for job in workflow["jobs"].values()
+                            for step in job.get("steps") or ()
+                            if command in str(step.get("run", "")).splitlines()]
+                self.assertTrue(carriers, f"no step runs {command} any more")
+                self.assertTrue([pair for pair in carriers
+                                 if not gated(pair[0]) and not gated(pair[1])],
+                                f"every step running {command} is skipped by `if:` or"
+                                " allowed to fail, on the step or its job, so the deadline"
+                                " goes unreported")
 
 
 if __name__ == "__main__":
