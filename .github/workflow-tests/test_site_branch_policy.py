@@ -74,15 +74,22 @@ class SiteBranchPolicyTests(unittest.TestCase):
             for step in gate["steps"]
             if step.get("name") == "Require every validation workflow"
         )
-        cases = [
-            ("success", True),
-            ("failure", False),
-            ("cancelled", False),
-            ("skipped", False),
-        ]
-        for result, expected_success in cases + [(None, False)]:
-            with self.subTest(result=result):
-                results = {"validator": {"result": result}} if result else {}
+        # The rendered gate asserts its own dependency inventory, so the fixture is
+        # built from the job's needs rather than a synthetic single validator.
+        names = gate["needs"]
+        passing = {name: {"result": "success"} for name in names}
+        passing["scope"] = {"result": "success", "outputs": {"run": "true"}}
+        cases = [(dict(passing), True)]
+        for name in names:
+            for outcome in ["failure", "cancelled", "skipped"]:
+                changed = {key: dict(value) for key, value in passing.items()}
+                changed[name]["result"] = outcome
+                if name == "scope":
+                    changed[name]["outputs"] = {"run": "true"}
+                cases.append((changed, False))
+        cases.append(({key: value for key, value in passing.items() if key != names[0]}, False))
+        for results, expected_success in cases:
+            with self.subTest(results=sorted(results)):
                 process = subprocess.run(
                     ["bash", "-e", "-c", command],
                     env={**os.environ, "RESULTS": json.dumps(results)},
