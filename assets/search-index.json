@@ -187,7 +187,7 @@
   {
     "title": "Reusable workflows and tools",
     "url": "/#ci-section-1",
-    "text": "Workflow or tool Purpose python-ci.yml ruff lint · mypy · pytest · coverage gate → Codecov go-ci.yml golangci-lint · govulncheck · tests · coverage gate → Codecov tools/scorecard-scan Validates Scorecard results and writes SARIF; the calling workflow handles upload auto-approve-reusable.yml Metadata-only approval for eligible pull requests under the configured author and reviewer policy Consuming a toolkit workflow — always pinned to a full commit SHA: jobs: test: uses: victron-venus/venus-os-ci-toolkit/.github/workflows/python-ci.yml@875762362bb31b4899bf02fdf9e835188dc5eb80"
+    "text": "Workflow or tool Purpose python-ci.yml ruff lint · mypy · pytest · coverage gate → Codecov go-ci.yml golangci-lint · govulncheck · tests · coverage gate → Codecov tools/scorecard-scan Validates Scorecard results and writes SARIF; the calling workflow handles upload auto-approve-reusable.yml Metadata-only approval for eligible pull requests under the configured author and reviewer policy Consuming a toolkit workflow — always pinned to a full commit SHA: jobs: test: uses: victron-venus/venus-os-ci-toolkit/.github/workflows/python-ci.yml@148ad3a286d04e4e5a90bd03001dc093e6664a0d"
   },
   {
     "title": "Non-negotiable rules",
